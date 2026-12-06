@@ -1,21 +1,28 @@
 import {
+  DEFAULT_CONTEXT,
   HOOK_LABELS,
   FORMAT_LABELS,
   PLATFORM_LABELS,
   getFollowUpQuestion,
   computeTasteProfile,
   generateAdVariants,
-  generateCreativeBrief
+  generateCreativeBrief,
+  longevityCaveat
 } from "./taste-model.js";
-import { importAdCsvText } from "./scripts/import-ad-library-csv.mjs";
+import { formatImportSummary, importAdCsvText } from "./scripts/import-ad-library-csv.mjs";
+import { isSafeHttpUrl } from "./scripts/validate-schema.mjs";
+import {
+  LEGACY_STORAGE_KEYS,
+  STORAGE_KEY,
+  buildPersistedState,
+  filterSwipesForAds,
+  newDeckSeed,
+  sanitizeSavedState,
+  seededShuffle
+} from "./state-store.js";
 
-const STORAGE_KEY = "ppc-taste-trainer-v1";
-
-const DEFAULT_CONTEXT = {
-  offer: "B2B GTM & AI Workflow Advisory",
-  audience: "UK Sales and Marketing leaders",
-  proof: "cut campaign setup time by 42% across 14 teams"
-};
+const DEMO_SOURCE_LABEL = "Demo library";
+const SWIPE_ANIMATION_MS = 170;
 
 const els = {
   datasetPill: document.getElementById("dataset-pill"),
@@ -31,6 +38,7 @@ const els = {
   undoBtn: document.getElementById("undo-btn"),
   approveBtn: document.getElementById("approve-btn"),
   followupBox: document.getElementById("followup-box"),
+  followupContext: document.getElementById("followup-context"),
   followupPrompt: document.getElementById("followup-prompt"),
   followupOptions: document.getElementById("followup-options"),
   alignmentMeta: document.getElementById("alignment-meta"),
@@ -41,6 +49,8 @@ const els = {
   kpiLikedDays: document.getElementById("kpi-liked-days"),
   kpiMarketDays: document.getElementById("kpi-market-days"),
   kpiPassedDays: document.getElementById("kpi-passed-days"),
+  kpiRunning: document.getElementById("kpi-running"),
+  longevityCaveat: document.getElementById("longevity-caveat"),
   hookChart: document.getElementById("hook-chart"),
   topTraitsList: document.getElementById("top-traits-list"),
   avoidTraitsList: document.getElementById("avoid-traits-list"),
@@ -54,16 +64,25 @@ const els = {
   variantsGrid: document.getElementById("variants-grid")
 };
 
-let state = {
-  ads: [],
-  sourceLabel: "Public seed library",
-  swipes: [],
-  context: { ...DEFAULT_CONTEXT },
-  seedOffset: 0,
-  lastBriefMarkdown: ""
-};
-
+let state = freshState();
+let adSchema = null;
+let deckOrder = [];
+let swipeInFlight = false;
+let storageWarned = false;
 let toastTimer = null;
+
+function freshState() {
+  return {
+    ads: [],
+    sourceLabel: DEMO_SOURCE_LABEL,
+    isDemo: true,
+    swipes: [],
+    context: { ...DEFAULT_CONTEXT },
+    seedOffset: 0,
+    deckSeed: newDeckSeed(),
+    lastBriefMarkdown: ""
+  };
+}
 
 function showToast(message, isError = false) {
   clearTimeout(toastTimer);
@@ -72,7 +91,7 @@ function showToast(message, isError = false) {
   els.statusToast.hidden = false;
   toastTimer = setTimeout(() => {
     els.statusToast.hidden = true;
-  }, 4500);
+  }, message.length > 90 ? 9000 : 4500);
 }
 
 function escapeHtml(text) {
@@ -93,40 +112,71 @@ function initialsFor(name) {
     .toUpperCase();
 }
 
+/** Persist the session. Returns false (and warns once) when storage is full or blocked. */
 function saveState() {
   try {
-    const payload = {
-      customAds: state.sourceLabel !== "Public seed library" ? state.ads : null,
+    const payload = buildPersistedState({
+      customAds: state.isDemo ? null : state.ads,
       sourceLabel: state.sourceLabel,
       swipes: state.swipes,
       context: state.context,
-      seedOffset: state.seedOffset
-    };
+      seedOffset: state.seedOffset,
+      deckSeed: state.deckSeed
+    });
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    storageWarned = false;
+    return true;
   } catch {
-    // Storage quota or restricted mode; keep session live in memory.
+    if (!storageWarned) {
+      storageWarned = true;
+      showToast("Browser storage is full or blocked: this session will not survive a reload.", true);
+    }
+    return false;
   }
 }
 
-function loadSavedState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
+function clearStoredState() {
+  for (const key of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage unavailable; nothing to clear.
+    }
   }
+}
+
+function readStoredState() {
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) localStorage.removeItem(key);
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? { present: true, value: JSON.parse(raw) } : { present: false, value: null };
+  } catch {
+    return { present: true, value: null };
+  }
+}
+
+function rebuildDeckOrder() {
+  deckOrder = seededShuffle(
+    state.ads.map((a) => a.id),
+    state.deckSeed
+  );
+}
+
+function adById(id) {
+  return state.ads.find((a) => a.id === id) || null;
 }
 
 function getNextUnswipedAd() {
   const seen = new Set(state.swipes.map((s) => s.adId));
-  return state.ads.find((ad) => !seen.has(ad.id)) || null;
+  const nextId = deckOrder.find((id) => !seen.has(id));
+  return nextId ? adById(nextId) : null;
 }
 
-function longevityTier(days) {
-  if (days >= 75) return { cls: "longevity-durable", label: `${days}d live` };
-  if (days <= 25) return { cls: "longevity-short", label: `${days}d run` };
-  return { cls: "longevity-mid", label: `${days}d live` };
+function longevityTier(ad) {
+  const days = ad.daysActive;
+  const cls = days >= 75 ? "longevity-durable" : days <= 25 ? "longevity-short" : "longevity-mid";
+  const label = ad.active ? `${days}d so far · still running` : `${days}d · ended`;
+  return { cls, label };
 }
 
 function renderDeck() {
@@ -134,7 +184,9 @@ function renderDeck() {
   const done = state.swipes.length;
   const pct = total ? Math.round((done / total) * 100) : 0;
   els.deckProgressFill.style.width = `${pct}%`;
-  els.datasetPill.textContent = `${state.sourceLabel}: ${total} ads, ${done} swiped`;
+  els.datasetPill.textContent = state.isDemo
+    ? `${DEMO_SOURCE_LABEL} (illustrative data): ${total} ads, ${done} swiped`
+    : `${state.sourceLabel}: ${total} ads, ${done} swiped`;
   els.undoBtn.disabled = done === 0;
 
   const current = getNextUnswipedAd();
@@ -161,15 +213,15 @@ function renderDeck() {
   els.passBtn.disabled = false;
   els.approveBtn.disabled = false;
 
-  const tier = longevityTier(current.daysActive);
-  const statusWord = current.active ? "Active" : "Ended";
+  // Run length, status and start date stay hidden until after the swipe so the
+  // calibration measures reactions to the creative, not to a longevity badge.
   const hookLabel = HOOK_LABELS[current.hookType] || current.hookType;
   const formatLabel = FORMAT_LABELS[current.format] || current.format;
   const platformLabel = PLATFORM_LABELS[current.platform] || current.platform;
 
-  const linkHtml = current.libraryUrl
-    ? `<a class="ad-source-link" href="${escapeHtml(current.libraryUrl)}" target="_blank" rel="noopener noreferrer">Public library snapshot &nearr;</a>`
-    : `<span class="ad-source-link">Imported CSV record</span>`;
+  const linkHtml = isSafeHttpUrl(current.libraryUrl)
+    ? `<a class="ad-source-link" href="${escapeHtml(current.libraryUrl)}" target="_blank" rel="noopener noreferrer">Ad library snapshot &nearr;</a>`
+    : `<span class="ad-source-link">${state.isDemo ? "Illustrative demo record" : "Imported CSV record"}</span>`;
 
   els.adStage.innerHTML = `
     <article class="ad-card" id="active-ad-card" data-ad-id="${escapeHtml(current.id)}">
@@ -178,10 +230,10 @@ function renderDeck() {
           <span class="advertiser-avatar" aria-hidden="true">${escapeHtml(initialsFor(current.advertiser))}</span>
           <div>
             <div class="advertiser-name">${escapeHtml(current.advertiser)}</div>
-            <div class="advertiser-sub">${escapeHtml(platformLabel)} &middot; ${escapeHtml(current.sector)} &middot; Started ${escapeHtml(current.startedAt)}</div>
+            <div class="advertiser-sub">${escapeHtml(platformLabel)} &middot; ${escapeHtml(current.sector)}</div>
           </div>
         </div>
-        <span class="longevity-badge ${tier.cls}">${escapeHtml(tier.label)} &middot; ${statusWord}</span>
+        ${state.isDemo ? `<span class="tag tag-demo">Demo data</span>` : ""}
       </div>
 
       <div class="ad-creative-box">
@@ -204,17 +256,27 @@ function renderFollowUp() {
   const lastSwipe = state.swipes[state.swipes.length - 1];
   els.followupBox.classList.remove("is-like", "is-pass");
 
-  if (!lastSwipe) {
+  const ad = lastSwipe ? adById(lastSwipe.adId) : null;
+  if (!ad) {
+    els.followupContext.hidden = true;
+    els.followupContext.innerHTML = "";
     els.followupPrompt.textContent =
       "Swipe Pass or Approve on the first ad to unlock a one-click calibration question.";
     els.followupOptions.innerHTML = "";
     return;
   }
 
-  const ad = state.ads.find((a) => a.id === lastSwipe.adId);
-  if (!ad) return;
-
   els.followupBox.classList.add(lastSwipe.decision === "like" ? "is-like" : "is-pass");
+  const tier = longevityTier(ad);
+  els.followupContext.hidden = false;
+  els.followupContext.innerHTML = `
+    <span>About the ad you just ${lastSwipe.decision === "like" ? "approved" : "passed"}: <strong>${escapeHtml(ad.advertiser)}</strong>, &ldquo;${escapeHtml(ad.headline)}&rdquo;</span>
+    <span class="followup-reveal">
+      <span class="longevity-badge ${tier.cls}">${escapeHtml(tier.label)}</span>
+      <span class="followup-started">Started ${escapeHtml(ad.startedAt)}</span>
+    </span>
+  `;
+
   const question = getFollowUpQuestion(ad, lastSwipe.decision);
   els.followupPrompt.textContent = question.prompt;
 
@@ -248,15 +310,21 @@ function renderProfile(profile) {
   els.kpiLikedDays.textContent = profile.avgLikedDays !== null ? `${profile.avgLikedDays}d` : "--";
   els.kpiPassedDays.textContent = profile.avgPassedDays !== null ? `${profile.avgPassedDays}d` : "--";
   els.kpiMarketDays.textContent = `Library avg ${profile.marketAvgDays}d`;
+  els.kpiRunning.textContent = `${profile.runningAdsCount} of ${profile.totalAds} still running`;
+  els.longevityCaveat.textContent = longevityCaveat(profile);
 
-  if (profile.longevityCorrelation === null) {
-    els.kpiCorr.textContent = "--";
-    els.alignmentMeta.textContent = "Calibrating";
-  } else {
+  if (profile.longevityCorrelation !== null) {
     const sign = profile.longevityCorrelation > 0 ? "+" : "";
     els.kpiCorr.textContent = `r = ${sign}${profile.longevityCorrelation.toFixed(2)}`;
-    els.alignmentMeta.textContent = `r = ${sign}${profile.longevityCorrelation.toFixed(2)}`;
+  } else if (profile.longevityGapDays !== null) {
+    const sign = profile.longevityGapDays > 0 ? "+" : "";
+    els.kpiCorr.textContent = `${sign}${profile.longevityGapDays}d gap`;
+  } else {
+    els.kpiCorr.textContent = "--";
   }
+  els.alignmentMeta.textContent = profile.swipedCount
+    ? `n = ${profile.swipedCount} (${profile.likedCount} approved / ${profile.passedCount} passed)`
+    : "Calibrating";
   els.kpiAlignmentLabel.textContent = profile.alignmentLabel;
 
   const maxMarketDays = Math.max(1, ...profile.hooks.map((h) => h.avgMarketDays));
@@ -282,7 +350,7 @@ function renderProfile(profile) {
               <span class="taste-center"></span>
               <span class="taste-fill ${tasteCls}" style="${tasteStyle}"></span>
             </div>
-            <div class="market-track" title="Market average days live: ${h.avgMarketDays}d">
+            <div class="market-track" title="Library average days live: ${h.avgMarketDays}d">
               <div class="market-fill" style="width: ${marketPct}%"></div>
             </div>
           </div>
@@ -303,7 +371,7 @@ function renderProfile(profile) {
       )
       .join("");
   } else {
-    els.topTraitsList.innerHTML = `<li class="trait-empty">Approve ads to lock winning traits.</li>`;
+    els.topTraitsList.innerHTML = `<li class="trait-empty">Approve ads to lock winning traits (2+ swipes per trait).</li>`;
   }
 
   if (profile.avoidTraits.length) {
@@ -318,7 +386,7 @@ function renderProfile(profile) {
       )
       .join("");
   } else {
-    els.avoidTraitsList.innerHTML = `<li class="trait-empty">Pass weak ads to record guardrails.</li>`;
+    els.avoidTraitsList.innerHTML = `<li class="trait-empty">Pass weak ads to record guardrails (2+ swipes per trait).</li>`;
   }
 
   if (profile.blindSpots.length) {
@@ -334,11 +402,18 @@ function renderProfile(profile) {
 
 function renderBuilder(profile) {
   const variants = generateAdVariants(profile, state.context, state.seedOffset);
-  const topHookNames = variants.map((v) => v.hookLabel).join(", ");
   const avoidedNames = profile.avoidTraits.length
     ? profile.avoidTraits.map((t) => t.label).join(", ")
     : "none recorded yet";
+  els.regenerateBtn.disabled = variants.length === 0;
 
+  if (!variants.length) {
+    els.constraintBar.textContent = `No approved hooks yet | avoiding [${avoidedNames}] | calibration ${profile.swipedCount}/${profile.totalAds} swipes.`;
+    els.variantsGrid.innerHTML = `<p class="variants-empty">Approve at least one ad to generate variants.</p>`;
+    return variants;
+  }
+
+  const topHookNames = variants.map((v) => v.hookLabel).join(", ");
   els.constraintBar.textContent = `Active constraints: hooks [${topHookNames}] | avoiding [${avoidedNames}] | calibration ${profile.swipedCount}/${profile.totalAds} swipes.`;
 
   els.variantsGrid.innerHTML = variants
@@ -354,6 +429,7 @@ function renderBuilder(profile) {
           </div>
           <h3 class="variant-headline">${escapeHtml(v.headline)}</h3>
           <p class="variant-body">${escapeHtml(v.primaryText)}</p>
+          ${v.warnings.map((w) => `<p class="variant-warning">${escapeHtml(w)}</p>`).join("")}
           <div class="variant-footer">
             <div class="variant-cta-row">
               <span class="cta-chip">${escapeHtml(v.cta)}</span>
@@ -397,34 +473,42 @@ function renderAll() {
   return { profile, variants };
 }
 
+function prefersReducedMotion() {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function recordSwipe(decision) {
+  if (swipeInFlight) return;
   const current = getNextUnswipedAd();
   if (!current) return;
 
-  const cardEl = document.getElementById("active-ad-card");
-  if (cardEl) {
-    cardEl.classList.add(decision === "like" ? "swipe-right" : "swipe-left");
-  }
+  const commit = () => {
+    swipeInFlight = false;
+    state.swipes.push({ adId: current.id, decision, reason: null });
+    saveState();
+    renderAll();
+  };
 
-  state.swipes.push({
-    adId: current.id,
-    decision,
-    reason: null
-  });
-  saveState();
-  renderAll();
+  const cardEl = document.getElementById("active-ad-card");
+  if (cardEl && !prefersReducedMotion()) {
+    swipeInFlight = true;
+    cardEl.classList.add(decision === "like" ? "swipe-right" : "swipe-left");
+    setTimeout(commit, SWIPE_ANIMATION_MS);
+  } else {
+    commit();
+  }
 }
 
 function selectFollowUpReason(reasonId) {
   const last = state.swipes[state.swipes.length - 1];
-  if (!last) return;
+  if (!last || swipeInFlight) return;
   last.reason = last.reason === reasonId ? null : reasonId;
   saveState();
   renderAll();
 }
 
 function handleUndo() {
-  if (!state.swipes.length) return;
+  if (!state.swipes.length || swipeInFlight) return;
   state.swipes.pop();
   saveState();
   renderAll();
@@ -432,23 +516,32 @@ function handleUndo() {
 
 function handleResetSwipesOnly() {
   state.swipes = [];
+  state.deckSeed = newDeckSeed();
+  rebuildDeckOrder();
   saveState();
   renderAll();
-  showToast("Swipe deck reset. Start calibrating again.");
+  showToast("Swipe deck reset and reshuffled. Start calibrating again.");
 }
 
-async function handleFullReset() {
-  localStorage.removeItem(STORAGE_KEY);
-  state.swipes = [];
-  state.context = { ...DEFAULT_CONTEXT };
-  state.seedOffset = 0;
-  state.sourceLabel = "Public seed library";
+function syncContextInputs() {
   els.offerInput.value = state.context.offer;
   els.audienceInput.value = state.context.audience;
   els.proofInput.value = state.context.proof;
-  await loadSeedAds();
-  renderAll();
-  showToast("Session reset to the default 14-ad public library.");
+}
+
+async function handleFullReset() {
+  swipeInFlight = false;
+  clearStoredState();
+  state = freshState();
+  syncContextInputs();
+  try {
+    await loadSeedAds();
+    rebuildDeckOrder();
+    renderAll();
+    showToast("Session reset to the demo library.");
+  } catch (err) {
+    showToast(`Reset cleared your session but the demo library failed to load: ${err.message}`, true);
+  }
 }
 
 function handleExportBrief() {
@@ -469,26 +562,55 @@ function handleExportBrief() {
   showToast(`Exported Markdown brief (${profile.swipedCount} swipes calibrated).`);
 }
 
+function describeRejections(result, limit = 2) {
+  const shown = result.rejected.slice(0, limit).map((r) => `line ${r.line}: ${r.errors.join("; ")}`);
+  const more = result.rejected.length > limit ? ` (+${result.rejected.length - limit} more, see console)` : "";
+  return shown.length ? ` First issues: ${shown.join(" | ")}${more}` : "";
+}
+
 async function handleCsvImport(event) {
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
+  let result;
   try {
-    const text = await file.text();
-    const imported = importAdCsvText(text).ads;
-    if (!imported.length) {
-      showToast("CSV contained no valid ad rows.", true);
-      return;
-    }
-    state.ads = imported;
-    state.sourceLabel = file.name;
-    state.swipes = [];
-    saveState();
-    renderAll();
-    showToast(`Imported ${imported.length} ads from ${file.name}.`);
+    // Same schema validation as the CLI (scripts/import-ad-library-csv.mjs).
+    result = importAdCsvText(await file.text(), { schema: adSchema });
   } catch (err) {
     showToast(`Failed to import CSV: ${err.message}`, true);
+    return;
   }
+
+  if (result.rejected.length || result.warnings.length) {
+    console.warn("CSV import report", result);
+  }
+  if (!result.ads.length) {
+    showToast(`Nothing imported from ${file.name}: ${formatImportSummary(result)}.${describeRejections(result)}`, true);
+    return;
+  }
+
+  if (
+    state.swipes.length &&
+    !window.confirm(
+      `Import ${result.ads.length} ads from ${file.name}? This replaces the current deck and clears your ${state.swipes.length} swipe(s).`
+    )
+  ) {
+    return;
+  }
+
+  state.ads = result.ads;
+  state.sourceLabel = file.name.slice(0, 120);
+  state.isDemo = false;
+  state.swipes = [];
+  state.deckSeed = newDeckSeed();
+  rebuildDeckOrder();
+  const saved = saveState();
+  renderAll();
+  const storageNote = saved ? "" : " Browser storage is full, so this deck will not survive a reload.";
+  showToast(
+    `${file.name}: ${formatImportSummary(result)}.${describeRejections(result)}${storageNote}`,
+    result.rejected.length > 0 || !saved
+  );
 }
 
 function handleContextInput() {
@@ -503,8 +625,10 @@ function handleContextInput() {
 }
 
 function handleKeyboard(event) {
-  const tag = event.target?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  // Only bare, non-repeating keys outside form fields; never hijack Alt+Arrow or Ctrl/Cmd+Z.
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const target = event.target;
+  if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ""))) return;
 
   if (event.key === "ArrowLeft") {
     event.preventDefault();
@@ -529,34 +653,46 @@ async function loadSeedAds() {
   const res = await fetch("./data/demo-ads-seed.json");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   state.ads = await res.json();
+  state.sourceLabel = DEMO_SOURCE_LABEL;
+  state.isDemo = true;
 }
 
-async function init() {
-  const saved = loadSavedState();
-  if (saved?.customAds && Array.isArray(saved.customAds) && saved.customAds.length) {
+async function loadSchema() {
+  const res = await fetch("./schemas/ad-creative.schema.json");
+  if (!res.ok) throw new Error(`schema HTTP ${res.status}`);
+  return res.json();
+}
+
+async function restoreSession() {
+  const stored = readStoredState();
+  const saved = stored.value ? sanitizeSavedState(stored.value, { schema: adSchema }) : null;
+
+  if (saved?.customAds) {
     state.ads = saved.customAds;
     state.sourceLabel = saved.sourceLabel || "Imported CSV";
+    state.isDemo = false;
   } else {
     await loadSeedAds();
   }
 
   if (saved) {
-    if (Array.isArray(saved.swipes)) {
-      const validIds = new Set(state.ads.map((a) => a.id));
-      state.swipes = saved.swipes.filter((s) => validIds.has(s.adId));
-    }
-    if (saved.context) {
-      state.context = { ...DEFAULT_CONTEXT, ...saved.context };
-    }
-    if (typeof saved.seedOffset === "number") {
-      state.seedOffset = saved.seedOffset;
-    }
+    state.swipes = filterSwipesForAds(saved.swipes, state.ads);
+    state.context = saved.context;
+    state.seedOffset = saved.seedOffset;
+    state.deckSeed = saved.deckSeed ?? newDeckSeed();
   }
+  rebuildDeckOrder();
 
-  els.offerInput.value = state.context.offer;
-  els.audienceInput.value = state.context.audience;
-  els.proofInput.value = state.context.proof;
+  if (stored.present && !saved) {
+    clearStoredState();
+    showToast("Your saved session could not be read and was reset.", true);
+  } else if (saved?.droppedCustomAds) {
+    showToast("Your saved CSV deck failed validation, so the demo library was loaded instead.", true);
+  }
+  saveState();
+}
 
+function attachListeners() {
   els.passBtn.addEventListener("click", () => recordSwipe("pass"));
   els.approveBtn.addEventListener("click", () => recordSwipe("like"));
   els.undoBtn.addEventListener("click", handleUndo);
@@ -574,7 +710,30 @@ async function init() {
     renderBuilder(profile);
   });
   document.addEventListener("keydown", handleKeyboard);
+}
 
+async function init() {
+  // Listeners first: Reset must work even if restoring the session fails.
+  attachListeners();
+
+  try {
+    adSchema = await loadSchema();
+  } catch (err) {
+    showToast(`Ad schema failed to load (${err.message}); CSV import is disabled.`, true);
+    els.csvInput.disabled = true;
+  }
+
+  try {
+    await restoreSession();
+  } catch (err) {
+    clearStoredState();
+    state = freshState();
+    await loadSeedAds();
+    rebuildDeckOrder();
+    showToast(`Saved session was invalid and has been reset (${err.message}).`, true);
+  }
+
+  syncContextInputs();
   renderAll();
 
   window.__ppcTrainer = {
@@ -584,7 +743,10 @@ async function init() {
       return {
         adsCount: state.ads.length,
         sourceLabel: state.sourceLabel,
-        swipes: [...state.swipes],
+        isDemo: state.isDemo,
+        deckSeed: state.deckSeed,
+        deckOrder: [...deckOrder],
+        swipes: state.swipes.map((s) => ({ ...s })),
         seedOffset: state.seedOffset,
         profile,
         variants,
@@ -595,5 +757,5 @@ async function init() {
 }
 
 init().catch((err) => {
-  showToast(`Failed to initialize PPC Taste Trainer: ${err.message}`, true);
+  showToast(`Failed to initialize PPC Taste Trainer: ${err.message}. Use "Reset session" to start over.`, true);
 });

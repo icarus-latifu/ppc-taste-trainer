@@ -6,7 +6,7 @@
     <title>PPC Taste Trainer and Ad Builder</title>
     <meta
       name="description"
-      content="Swipe public PPC library ads, answer one targeted follow-up per swipe, compare your creative taste against ad longevity, and build constrained ad briefs."
+      content="Swipe PPC ad creatives, answer one targeted follow-up per swipe, compare your picks with how long each ad ran (a weak proxy for performance), and build constrained ad briefs."
     />
     <link rel="stylesheet" href="./assets/shared.css" />
     <link rel="stylesheet" href="./styles.css" />
@@ -23,9 +23,9 @@
           <p class="eyebrow">Creative Taste Calibration</p>
           <h1>PPC Taste Trainer and Ad Builder</h1>
           <p class="thesis">
-            Review public Meta, LinkedIn, and Google ad snapshots with real days-active data.
-            One quick question after each swipe maps your creative instincts against market longevity
-            and locks your ad brief to proven patterns.
+            Judge Meta, LinkedIn, and Google ad creatives on the copy alone. After each swipe you see
+            how long the ad ran and answer one quick question; your approvals then constrain the ad brief.
+            Longevity is a weak proxy for performance, and the bundled library is illustrative demo data.
           </p>
         </div>
 
@@ -51,7 +51,7 @@
       <section class="workspace-grid" aria-label="Swipe calibration and taste profile">
         <div class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Public Ad Swipe Deck</h2>
+            <h2 class="panel-title">Ad Swipe Deck</h2>
             <span class="panel-meta" id="deck-counter">Card 1 of 14</span>
           </div>
 
@@ -75,6 +75,7 @@
 
           <div class="followup-box" id="followup-box" aria-live="polite">
             <p class="followup-label">Adaptive follow-up</p>
+            <p class="followup-context" id="followup-context" hidden></p>
             <p class="followup-prompt" id="followup-prompt">
               Swipe Pass or Approve on the first ad to unlock a one-click calibration question.
             </p>
@@ -97,7 +98,7 @@
             <div class="kpi-tile">
               <div class="kpi-label">Longevity alignment</div>
               <div class="kpi-value" id="kpi-corr">--</div>
-              <div class="kpi-sub" id="kpi-alignment-label">Swipe at least 3 ads</div>
+              <div class="kpi-sub" id="kpi-alignment-label">Needs 8+ swipes with 3+ approvals and 3+ passes</div>
             </div>
             <div class="kpi-tile">
               <div class="kpi-label">Approved avg run</div>
@@ -107,14 +108,18 @@
             <div class="kpi-tile">
               <div class="kpi-label">Passed avg run</div>
               <div class="kpi-value" id="kpi-passed-days">--</div>
-              <div class="kpi-sub">Longer runs signal live ROI</div>
+              <div class="kpi-sub" id="kpi-running">-- still running</div>
             </div>
           </div>
+
+          <p class="longevity-caveat" id="longevity-caveat">
+            Ads still running have not finished their run. Longevity is a weak proxy for performance.
+          </p>
 
           <div class="chart-legend" aria-hidden="true">
             <span class="legend-item"><span class="swatch swatch-like"></span>Approved taste</span>
             <span class="legend-item"><span class="swatch swatch-pass"></span>Rejected taste</span>
-            <span class="legend-item"><span class="swatch swatch-market"></span>Market avg days live</span>
+            <span class="legend-item"><span class="swatch swatch-market"></span>Library avg days live</span>
           </div>
 
           <div class="hook-chart" id="hook-chart"></div>
@@ -181,7 +186,7 @@
         </div>
 
         <div class="constraint-bar" id="constraint-bar">
-          Calibrating constraints from library longevity benchmarks...
+          Approve at least one ad to generate variants.
         </div>
 
         <div class="variants-grid" id="variants-grid"></div>

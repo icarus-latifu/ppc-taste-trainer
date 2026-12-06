@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/ad-creative.schema.json",
-  "title": "Public PPC Ad Creative Snapshot",
+  "title": "PPC Ad Creative Snapshot",
   "type": "object",
   "required": [
     "id",

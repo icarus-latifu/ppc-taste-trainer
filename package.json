@@ -1,0 +1,16 @@
+{
+  "name": "ppc-taste-trainer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Swipe-based PPC creative taste trainer that compares your picks with ad longevity (a weak proxy for performance) and builds constrained ad briefs.",
+  "license": "MIT",
+  "repository": "https://github.com/icarus-latifu/ppc-taste-trainer",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "serve": "node scripts/serve.mjs"
+  }
+}

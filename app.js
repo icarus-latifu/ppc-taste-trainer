@@ -526,7 +526,7 @@ function handleKeyboard(event) {
 }
 
 async function loadSeedAds() {
-  const res = await fetch("./data/public-ads-seed.json");
+  const res = await fetch("./data/demo-ads-seed.json");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   state.ads = await res.json();
 }

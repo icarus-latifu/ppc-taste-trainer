@@ -20,13 +20,38 @@ export const PLATFORM_LABELS = {
   google: "Google Search"
 };
 
-const PROOF_CTA_RE = /benchmark|checklist|rubric|case study|findings|methodology|audit|workflow/i;
-const HARD_SELL_CTA_RE = /demo|sign up|claim|buy|start/i;
+export const DEFAULT_CONTEXT = {
+  offer: "B2B GTM & AI Workflow Advisory",
+  audience: "UK Sales and Marketing leaders",
+  proof: "cut campaign setup time by 42% across 14 teams"
+};
+
+// Minimum evidence before alignment statistics are reported.
+export const MIN_CORRELATION_SWIPES = 8;
+export const MIN_CORRELATION_PER_CLASS = 3;
+// A trait needs at least this many swipes before it is listed as a pattern or guardrail.
+export const MIN_TRAIT_OBSERVATIONS = 2;
+// Pseudo-observations at zero weight: shrinks small-n taste scores toward neutral.
+const TASTE_PRIOR = 2;
+const MAX_REASON_WEIGHT = 1.75;
+export const HEADLINE_MAX = 90;
+
+export const CTA_STYLE_SETS = {
+  "proof-first": ["Read benchmark", "Inspect rubric", "See live workflow"],
+  "soft-explore": ["Explore examples", "See the findings", "View walkthrough"],
+  "hard-sell": ["Book strategy review", "Request teardown", "Start pilot"]
+};
+
+// Word-boundary matching; commitment verbs take precedence over asset nouns.
+const HARD_SELL_CTA_RE =
+  /\b(demo|sign[\s-]?up|claim|buy|purchase|order|start|book|request|trial|pilot|subscribe|register|get started|contact sales|apply now)\b/i;
+const PROOF_CTA_RE =
+  /\b(benchmarks?|checklists?|rubrics?|case[\s-]stud(?:y|ies)|methodology|audits?|workflows?|scorecards?|reports?|templates?)\b/i;
 
 export function classifyCtaStyle(cta) {
   const str = String(cta || "");
-  if (PROOF_CTA_RE.test(str)) return "proof-first";
   if (HARD_SELL_CTA_RE.test(str)) return "hard-sell";
+  if (PROOF_CTA_RE.test(str)) return "proof-first";
   return "soft-explore";
 }
 
@@ -63,9 +88,10 @@ export function getFollowUpQuestion(ad, decision) {
   };
 }
 
-function pearsonCorrelation(xs, ys) {
+/** Pearson r, or null when n < 3 or either series has zero variance. */
+export function pearsonCorrelation(xs, ys) {
   const n = xs.length;
-  if (n < 3) return null;
+  if (n < 3 || ys.length !== n) return null;
   const meanX = xs.reduce((s, v) => s + v, 0) / n;
   const meanY = ys.reduce((s, v) => s + v, 0) / n;
   let num = 0;
@@ -78,8 +104,81 @@ function pearsonCorrelation(xs, ys) {
     denX += dx * dx;
     denY += dy * dy;
   }
-  if (denX === 0 || denY === 0) return 0;
-  return Math.round((num / Math.sqrt(denX * denY)) * 100) / 100;
+  if (denX === 0 || denY === 0) return null;
+  return Math.max(-1, Math.min(1, num / Math.sqrt(denX * denY)));
+}
+
+// Lanczos approximation of ln(Gamma(x)), accurate to ~1e-10 for x > 0.
+function logGamma(x) {
+  const c = [
+    76.18009172947146, -86.50532032941677, 24.01409824083091,
+    -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5
+  ];
+  let y = x;
+  const tmp = x + 5.5 - (x + 0.5) * Math.log(x + 5.5);
+  let ser = 1.000000000190015;
+  for (const coef of c) ser += coef / ++y;
+  return -tmp + Math.log((2.5066282746310005 * ser) / x);
+}
+
+// Continued fraction for the regularized incomplete beta function (Numerical Recipes betacf).
+function betaContinuedFraction(a, b, x) {
+  const EPS = 1e-12;
+  const TINY = 1e-300;
+  let c = 1;
+  let d = 1 - ((a + b) * x) / (a + 1);
+  if (Math.abs(d) < TINY) d = TINY;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= 200; m++) {
+    const m2 = 2 * m;
+    let aa = (m * (b - m) * x) / ((a + m2 - 1) * (a + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < TINY) d = TINY;
+    c = 1 + aa / c;
+    if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d;
+    h *= d * c;
+    aa = (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + m2 + 1));
+    d = 1 + aa * d;
+    if (Math.abs(d) < TINY) d = TINY;
+    c = 1 + aa / c;
+    if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < EPS) break;
+  }
+  return h;
+}
+
+function regularizedIncompleteBeta(a, b, x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(
+    logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x)
+  );
+  if (x < (a + 1) / (a + b + 2)) return (front * betaContinuedFraction(a, b, x)) / a;
+  return 1 - (front * betaContinuedFraction(b, a, 1 - x)) / b;
+}
+
+/**
+ * Two-sided p-value for Student's t with df degrees of freedom:
+ * p = I_{df/(df+t^2)}(df/2, 1/2). Uses a Lanczos log-gamma and a continued-fraction
+ * incomplete beta (no dependencies); accurate to roughly 1e-8, ample for a 0.05 cutoff.
+ */
+export function twoSidedTPValue(t, df) {
+  if (!Number.isFinite(t)) return 0;
+  if (df <= 0) return null;
+  return Math.min(1, Math.max(0, regularizedIncompleteBeta(df / 2, 0.5, df / (df + t * t))));
+}
+
+/** t statistic and two-sided p-value for a Pearson r computed from n pairs. */
+export function correlationSignificance(r, n) {
+  if (r === null || n < 3) return { t: null, p: null };
+  const df = n - 2;
+  const t = Math.abs(r) >= 1 ? Math.sign(r) * Infinity : r * Math.sqrt(df / (1 - r * r));
+  return { t, p: twoSidedTPValue(t, df) };
 }
 
 const libraryIndexCache = new WeakMap();
@@ -105,6 +204,7 @@ function getLibraryIndex(ads) {
   const platformBase = new Map();
   const ctaBase = new Map();
   let totalMarketDays = 0;
+  let runningCount = 0;
 
   for (let i = 0; i < ads.length; i++) {
     const ad = ads[i];
@@ -112,6 +212,7 @@ function getLibraryIndex(ads) {
     adById.set(ad.id, ad);
     ctaStyleById.set(ad.id, ctaStyle);
     totalMarketDays += ad.daysActive;
+    if (ad.active) runningCount++;
     addBaseline(hookBase, ad.hookType, HOOK_LABELS, ad.daysActive);
     addBaseline(formatBase, ad.format, FORMAT_LABELS, ad.daysActive);
     addBaseline(platformBase, ad.platform, PLATFORM_LABELS, ad.daysActive);
@@ -126,6 +227,7 @@ function getLibraryIndex(ads) {
     formatBase,
     platformBase,
     ctaBase,
+    runningCount,
     marketAvgDays: ads.length ? Math.round(totalMarketDays / ads.length) : 0
   };
   libraryIndexCache.set(ads, index);
@@ -152,7 +254,9 @@ function finalizeAxis(map) {
   return Array.from(map.values())
     .map((b) => {
       const seen = b.likes + b.passes;
-      const normalizedScore = seen > 0 ? Math.round((b.weight / (seen * 1.75)) * 100) : 0;
+      // Laplace-style shrinkage: TASTE_PRIOR neutral pseudo-swipes keep one like from reading as a strong pattern.
+      const normalizedScore =
+        seen > 0 ? Math.round((b.weight / ((seen + TASTE_PRIOR) * MAX_REASON_WEIGHT)) * 100) : 0;
       return {
         key: b.key,
         label: b.label,
@@ -171,6 +275,34 @@ function finalizeAxis(map) {
         b.avgMarketDays - a.avgMarketDays ||
         (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
     );
+}
+
+function formatP(p) {
+  if (p === null) return "p n/a";
+  return p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`;
+}
+
+function describeAlignment({ n, likedCount, passedCount, r, p }) {
+  if (n > 0 && (likedCount === 0 || passedCount === 0)) {
+    return { status: "no-variance", label: "Needs both approvals and passes" };
+  }
+  if (n < MIN_CORRELATION_SWIPES || likedCount < MIN_CORRELATION_PER_CLASS || passedCount < MIN_CORRELATION_PER_CLASS) {
+    return {
+      status: "insufficient",
+      label: `Calibrating: r needs ${MIN_CORRELATION_SWIPES}+ swipes with ${MIN_CORRELATION_PER_CLASS}+ approvals and ${MIN_CORRELATION_PER_CLASS}+ passes`
+    };
+  }
+  if (r === null) return { status: "no-variance", label: "No variation in days active among swiped ads" };
+  if (p === null || p >= 0.05) {
+    return { status: "not-significant", label: `Not significant (${formatP(p)}, n = ${n})` };
+  }
+  return {
+    status: "significant",
+    label:
+      r > 0
+        ? `Significant: approvals skew to longer-running ads (${formatP(p)}, n = ${n})`
+        : `Significant: approvals skew to shorter-running ads (${formatP(p)}, n = ${n})`
+  };
 }
 
 export function computeTasteProfile(ads, swipes) {
@@ -232,21 +364,29 @@ export function computeTasteProfile(ads, swipes) {
   const avgPassedDays = passedDays.length
     ? Math.round(passedDays.reduce((s, d) => s + d, 0) / passedDays.length)
     : null;
+  const longevityGapDays =
+    avgLikedDays !== null && avgPassedDays !== null ? avgLikedDays - avgPassedDays : null;
 
-  const longevityCorrelation = pearsonCorrelation(xs, ys);
-  let alignmentLabel = "Calibrating (swipe at least 3 ads)";
-  if (longevityCorrelation !== null) {
-    if (longevityCorrelation >= 0.45) alignmentLabel = "Strong market-longevity alignment";
-    else if (longevityCorrelation >= 0.15) alignmentLabel = "Moderately aligned with durable winners";
-    else if (longevityCorrelation > -0.2) alignmentLabel = "Independent editorial taste";
-    else alignmentLabel = "Contrarian against long-running ads";
-  }
+  const n = xs.length;
+  const enoughForR =
+    n >= MIN_CORRELATION_SWIPES &&
+    likedDays.length >= MIN_CORRELATION_PER_CLASS &&
+    passedDays.length >= MIN_CORRELATION_PER_CLASS;
+  const rawR = enoughForR ? pearsonCorrelation(xs, ys) : null;
+  const { t, p } = correlationSignificance(rawR, n);
+  const alignment = describeAlignment({
+    n,
+    likedCount: likedDays.length,
+    passedCount: passedDays.length,
+    r: rawR,
+    p
+  });
 
   const allScored = [
     ...hooks.map((x) => ({ ...x, axis: "hook" })),
     ...formats.map((x) => ({ ...x, axis: "format" })),
     ...ctaStyles.map((x) => ({ ...x, axis: "cta" }))
-  ].filter((x) => x.seen > 0);
+  ].filter((x) => x.seen >= MIN_TRAIT_OBSERVATIONS);
 
   const topTraits = [...allScored]
     .filter((x) => x.tasteScore > 0)
@@ -259,23 +399,33 @@ export function computeTasteProfile(ads, swipes) {
     .slice(0, 4);
 
   const blindSpots = hooks
-    .filter((h) => h.seen > 0 && ((h.avgMarketDays >= marketAvgDays && h.tasteScore < -20) || (h.avgMarketDays < marketAvgDays * 0.5 && h.tasteScore > 20)))
+    .filter(
+      (h) =>
+        h.seen >= MIN_TRAIT_OBSERVATIONS &&
+        ((h.avgMarketDays >= marketAvgDays && h.tasteScore < -20) ||
+          (h.avgMarketDays < marketAvgDays * 0.5 && h.tasteScore > 20))
+    )
     .map((h) =>
       h.tasteScore < 0
-        ? `You passed on ${h.label}, yet ads with this hook stay live ${h.avgMarketDays}d on average.`
-        : `You liked ${h.label}, though library ads with this hook average only ${h.avgMarketDays}d live.`
+        ? `You passed on ${h.label}, yet library ads with this hook ran ${h.avgMarketDays}d on average.`
+        : `You liked ${h.label}, though library ads with this hook ran only ${h.avgMarketDays}d on average.`
     );
 
   return {
     totalAds: ads.length,
-    swipedCount: xs.length,
+    runningAdsCount: index.runningCount,
+    swipedCount: n,
     likedCount: likedDays.length,
     passedCount: passedDays.length,
     avgLikedDays,
     avgPassedDays,
+    longevityGapDays,
     marketAvgDays,
-    longevityCorrelation,
-    alignmentLabel,
+    longevityCorrelation: rawR === null ? null : Math.round(rawR * 100) / 100,
+    correlationT: t === null || !Number.isFinite(t) ? t : Math.round(t * 100) / 100,
+    correlationPValue: p,
+    alignmentStatus: alignment.status,
+    alignmentLabel: alignment.label,
     specificityBias: Math.round(specificityBias * 100) / 100,
     hooks,
     formats,
@@ -287,168 +437,226 @@ export function computeTasteProfile(ads, swipes) {
   };
 }
 
-const DEFAULT_CONTEXT = {
-  offer: "B2B GTM & AI Workflow Advisory",
-  audience: "UK Sales and Marketing leaders",
-  proof: "cut campaign setup time by 42% across 14 teams"
-};
+function cleanField(value, fallback) {
+  const str = String(value ?? "").replace(/\s+/g, " ").trim();
+  return str || fallback;
+}
+
+/** Trim and collapse whitespace; whitespace-only fields fall back to DEFAULT_CONTEXT. */
+export function cleanContext(rawContext = {}) {
+  const ctx = rawContext || {};
+  return {
+    offer: cleanField(ctx.offer, DEFAULT_CONTEXT.offer),
+    audience: cleanField(ctx.audience, DEFAULT_CONTEXT.audience),
+    // A trailing full stop would double up inside "Result: {proof}."
+    proof: cleanField(ctx.proof, DEFAULT_CONTEXT.proof).replace(/[.!;,\s]+$/, "") || DEFAULT_CONTEXT.proof
+  };
+}
+
+const SPECIFIC_HOOKS = ["data-stat", "social-proof"];
 
 function pickTopHooks(profile) {
-  const approved = profile.hooks.filter((h) => h.seen > 0 && h.tasteScore >= 0);
-  if (approved.length >= 3) return approved.slice(0, 3);
-  const byLongevity = [...profile.hooks]
-    .filter((h) => h.tasteScore >= 0)
-    .sort((a, b) => b.avgMarketDays - a.avgMarketDays);
-  const merged = [...approved];
-  for (const item of byLongevity) {
-    if (!merged.some((m) => m.key === item.key)) merged.push(item);
-    if (merged.length === 3) break;
+  const hookOrder = (list) => {
+    if (profile.specificityBias <= 0) return list;
+    return [...list].sort(
+      (a, b) => Number(SPECIFIC_HOOKS.includes(b.key)) - Number(SPECIFIC_HOOKS.includes(a.key))
+    );
+  };
+
+  // Grounded hooks: ones you actually approved more than you passed.
+  const approved = hookOrder(profile.hooks.filter((h) => h.seen > 0 && h.tasteScore > 0));
+  if (!approved.length) return [];
+
+  const picked = approved.slice(0, 3).map((h) => ({ ...h, grounding: "approved" }));
+  // Fill with hooks you have not rated yet; never with anything scored negative or neutral-after-rating.
+  const unseen = hookOrder(
+    profile.hooks.filter((h) => h.seen === 0).sort((a, b) => b.avgMarketDays - a.avgMarketDays)
+  );
+  for (const h of unseen) {
+    if (picked.length >= 3) break;
+    picked.push({ ...h, grounding: "exploratory" });
   }
-  while (merged.length < 3 && profile.hooks[merged.length]) {
-    merged.push(profile.hooks[merged.length]);
-  }
-  return merged;
+  return picked;
 }
 
 function pickPreferredFormat(profile, idx) {
-  const approved = profile.formats.filter((f) => f.tasteScore >= 0);
-  const pool = approved.length ? approved : profile.formats;
+  const approved = profile.formats.filter((f) => f.tasteScore > 0);
+  const neutral = profile.formats.filter((f) => f.tasteScore === 0);
+  const pool = approved.length ? approved : neutral.length ? neutral : profile.formats;
   return pool[idx % pool.length]?.key || "image";
 }
 
 function pickPreferredCta(profile, idx) {
-  const topStyle = profile.ctaStyles.find((c) => c.seen > 0 && c.tasteScore >= 0)?.key || "proof-first";
-  const ctaSets = {
-    "proof-first": ["Read benchmark", "Inspect rubric", "See live workflow"],
-    "soft-explore": ["Explore examples", "See the findings", "View walkthrough"],
-    "hard-sell": ["Book strategy review", "Request teardown", "Start pilot"]
-  };
-  const choices = ctaSets[topStyle] || ctaSets["proof-first"];
+  const liked = profile.ctaStyles.find((c) => c.seen > 0 && c.tasteScore > 0)?.key;
+  const notRejected = ["proof-first", "soft-explore", "hard-sell"].find(
+    (key) => (profile.ctaStyles.find((c) => c.key === key)?.tasteScore ?? 0) >= 0
+  );
+  const topStyle = liked || notRejected || "proof-first";
+  const choices = CTA_STYLE_SETS[topStyle];
   return choices[idx % choices.length];
 }
 
-export function generateAdVariants(profile, rawContext = {}, seedOffset = 0) {
-  const offer = (rawContext.offer || DEFAULT_CONTEXT.offer).trim();
-  const audience = (rawContext.audience || DEFAULT_CONTEXT.audience).trim();
-  const proof = (rawContext.proof || DEFAULT_CONTEXT.proof).trim();
-
-  const chosenHooks = pickTopHooks(profile);
-
-  const templates = {
+// Templates use only user-supplied claims. `proof` appears only as a standalone result
+// clause or after a colon, never after "to"; nothing is conjugated against `audience`.
+// tone: "proof" leads with the proof point, "neutral" mentions it, "bold" is punchier phrasing.
+function buildTemplates({ offer, audience, proof }) {
+  const Proof = proof.charAt(0).toUpperCase() + proof.slice(1);
+  return {
     contrarian: [
-      {
-        headline: `Your ${audience} do not need more AI copy. They need sharper evals.`,
-        primaryText: `Teams using ${offer} ${proof} by replacing generic prompt templates with taste rubrics and live benchmarks.`
-      },
-      {
-        headline: `Stop automating broken playbooks for ${audience}`,
-        primaryText: `${offer} focuses on the upstream systems that actually move pipeline, proven to ${proof}.`
-      }
+      { tone: "proof", headline: `${Proof}, without the default playbook`, primaryText: `${offer} takes a different route, built for ${audience}.` },
+      { tone: "proof", headline: `Not the usual playbook. Result: ${proof}`, primaryText: `${offer}, built for ${audience}.` },
+      { tone: "neutral", headline: `Rethink the default playbook with ${offer}`, primaryText: `A different approach, built for ${audience}. Proof point: ${proof}.` },
+      { tone: "bold", headline: `Skip the default playbook, ${audience}`, primaryText: `${offer} takes a different route. Result: ${proof}.` }
     ],
     "data-stat": [
-      {
-        headline: `How ${audience} ${proof}`,
-        primaryText: `We measured what separates durable commercial workflows from short-lived campaigns. See the exact breakdown behind ${offer}.`
-      },
-      {
-        headline: `Measured benchmark for ${audience}: ${proof}`,
-        primaryText: `Inside ${offer}: transparent metrics, zero hype, and repeatable templates your team can inspect before buying.`
-      }
+      { tone: "proof", headline: `The numbers: ${proof}`, primaryText: `${offer}, built for ${audience}. Inspect the method before you commit.` },
+      { tone: "proof", headline: `Benchmark for ${audience}: ${proof}`, primaryText: `${offer}, with the numbers up front.` },
+      { tone: "neutral", headline: `The numbers behind ${offer}`, primaryText: `Built for ${audience}. Result: ${proof}.` },
+      { tone: "bold", headline: `Numbers first: ${offer} for ${audience}`, primaryText: `No adjectives, just the result: ${proof}.` }
     ],
     "pain-point": [
-      {
-        headline: `Still losing hours every week to manual reporting and generic outreach?`,
-        primaryText: `${offer} helps ${audience} strip out low-leverage busywork and ${proof} without adding bloated tools.`
-      },
-      {
-        headline: `Why ${audience} burn budget on campaigns that fatigue in 14 days`,
-        primaryText: `Replace guesswork with ${offer}. Built to ${proof} using real market evidence.`
-      }
+      { tone: "proof", headline: `For ${audience}: ${proof}`, primaryText: `${offer} targets the work that slows teams down.` },
+      { tone: "proof", headline: `Fix the bottleneck. Result: ${proof}`, primaryText: `${offer}, built for ${audience}.` },
+      { tone: "neutral", headline: `A practical fix for ${audience}`, primaryText: `${offer} targets the work that slows teams down. Proof point: ${proof}.` },
+      { tone: "bold", headline: `Enough busywork, ${audience}`, primaryText: `${offer} targets the work that slows teams down. Result: ${proof}.` }
     ],
     "social-proof": [
-      {
-        headline: `Inside the workflow ${audience} use to ${proof}`,
-        primaryText: `See the step-by-step teardown of ${offer} and the exact guardrails commercial leaders keep after rollout.`
-      },
-      {
-        headline: `How peer ${audience} rebuilt GTM execution with ${offer}`,
-        primaryText: `Real before-and-after results showing how teams ${proof} in under one quarter.`
-      }
+      { tone: "proof", headline: `Case study: ${proof}`, primaryText: `How ${offer} was applied for ${audience}, step by step.` },
+      { tone: "proof", headline: `Before and after: ${proof}`, primaryText: `${offer}: a case study for ${audience}.` },
+      { tone: "neutral", headline: `${offer}: a case study for ${audience}`, primaryText: `See the before and after. Result: ${proof}.` },
+      { tone: "bold", headline: `See what changed with ${offer}`, primaryText: `A case study for ${audience}. Result: ${proof}.` }
     ],
     curiosity: [
-      {
-        headline: `What happens when ${audience} calibrate taste against market longevity?`,
-        primaryText: `See the surprising pattern we found building ${offer}, and how teams ${proof}.`
-      },
-      {
-        headline: `Why half the ads ${audience} like die within two weeks`,
-        primaryText: `Explore the live data behind ${offer} and see how top teams ${proof}.`
-      }
+      { tone: "proof", headline: `The story behind "${proof}"`, primaryText: `${offer} for ${audience}, explained step by step.` },
+      { tone: "proof", headline: `What sits behind "${proof}"?`, primaryText: `${offer}, built for ${audience}. See how it works.` },
+      { tone: "neutral", headline: `Inside ${offer}: what's different?`, primaryText: `Built for ${audience}. Proof point: ${proof}.` },
+      { tone: "bold", headline: `What changes with ${offer}?`, primaryText: `A closer look for ${audience}. Result: ${proof}.` }
     ],
     offer: [
-      {
-        headline: `Start a focused pilot of ${offer} for ${audience}`,
-        primaryText: `Bring one live campaign or workflow. We map the bottlenecks and apply the framework used to ${proof}.`
-      },
-      {
-        headline: `Get a fixed-scope teardown from ${offer}`,
-        primaryText: `Built for ${audience} ready to ${proof} without a six-month retainer.`
-      }
+      { tone: "proof", headline: `${offer}: ${proof}`, primaryText: `Built for ${audience}. See if it fits your team.` },
+      { tone: "proof", headline: `Proof first: ${proof}`, primaryText: `${offer}, built for ${audience}. See if it fits your team.` },
+      { tone: "neutral", headline: `${offer} for ${audience}`, primaryText: `Result: ${proof}. See if it fits your team.` },
+      { tone: "bold", headline: `Ready for ${offer}?`, primaryText: `Built for ${audience}. Result: ${proof}.` }
     ]
   };
+}
+
+function templatePoolFor(options, specificityBias) {
+  if (specificityBias > 0) return options.filter((t) => t.tone === "proof");
+  if (specificityBias < 0) return options.filter((t) => t.tone !== "bold");
+  return options;
+}
+
+function capHeadline(headline) {
+  if (headline.length <= HEADLINE_MAX) return { headline, warning: null };
+  const cut = headline.slice(0, HEADLINE_MAX - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  const trimmed = `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).replace(/[\s,:;.-]+$/, "")}…`;
+  return {
+    headline: trimmed,
+    warning: `Headline ran to ${headline.length} characters and was cut to ${HEADLINE_MAX}. Shorten the offer, audience or proof point.`
+  };
+}
+
+export function generateAdVariants(profile, rawContext = {}, seedOffset = 0) {
+  const context = cleanContext(rawContext);
+  const chosenHooks = pickTopHooks(profile);
+  if (!chosenHooks.length) return [];
+
+  const templates = buildTemplates(context);
+  const specificityMode =
+    profile.specificityBias > 0 ? "specific" : profile.specificityBias < 0 ? "plain" : "balanced";
 
   return chosenHooks.map((hookSpec, idx) => {
-    const options = templates[hookSpec.key] || templates["data-stat"];
-    const tpl = options[(seedOffset + idx) % options.length];
+    const pool = templatePoolFor(templates[hookSpec.key] || templates["data-stat"], profile.specificityBias);
+    const tpl = pool[(seedOffset + idx) % pool.length];
     const format = pickPreferredFormat(profile, idx + seedOffset);
     const cta = pickPreferredCta(profile, idx + seedOffset);
+    const { headline, warning } = capHeadline(tpl.headline);
+    const grounding =
+      hookSpec.grounding === "approved"
+        ? `Grounded in ${hookSpec.label}: you approved ${hookSpec.likes}, passed ${hookSpec.passes} (taste +${hookSpec.tasteScore}).`
+        : `Exploratory: you have not rated ${hookSpec.label} yet.`;
+    const specificityNote =
+      specificityMode === "specific"
+        ? " Proof point leads (you favour concrete numbers)."
+        : specificityMode === "plain"
+          ? " Plain phrasing (you rejected hype)."
+          : "";
     return {
       variantNumber: idx + 1,
       hookType: hookSpec.key,
       hookLabel: hookSpec.label,
+      grounding: hookSpec.grounding,
+      tone: tpl.tone,
+      specificityMode,
       format,
       formatLabel: FORMAT_LABELS[format] || format,
       cta,
-      headline: tpl.headline,
+      headline,
       primaryText: tpl.primaryText,
-      rationale: `Grounded in ${hookSpec.label} (your taste ${hookSpec.tasteScore >= 0 ? "+" : ""}${hookSpec.tasteScore}, market longevity ${hookSpec.avgMarketDays}d avg).`
+      warnings: warning ? [warning] : [],
+      rationale: `${grounding} Library ads with this hook ran ${hookSpec.avgMarketDays}d on average (longevity, a weak proxy for performance).${specificityNote}`
     };
   });
 }
 
+/** Flatten text for a Markdown list item (no line breaks). */
+function mdInline(text) {
+  return String(text ?? "").replace(/\r?\n|\r/g, " ").trim();
+}
+
+/** Escape text for a Markdown table cell: no line breaks, literal pipes. */
+export function mdTableCell(text) {
+  return mdInline(text).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
+}
+
+export function describeLongevity(profile) {
+  const gap =
+    profile.longevityGapDays === null
+      ? "approved vs. passed gap needs at least one approval and one pass"
+      : `approved ads ran ${profile.avgLikedDays}d vs. passed ${profile.avgPassedDays}d on average (gap ${profile.longevityGapDays > 0 ? "+" : ""}${profile.longevityGapDays}d, n = ${profile.likedCount} approved / ${profile.passedCount} passed)`;
+  const r =
+    profile.longevityCorrelation === null
+      ? profile.alignmentLabel
+      : `r = ${profile.longevityCorrelation}, t = ${profile.correlationT}, ${profile.alignmentLabel}`;
+  return `${gap}; ${r}`;
+}
+
+export function longevityCaveat(profile) {
+  return `${profile.runningAdsCount} of ${profile.totalAds} library ads are still running, so their days active is a lower bound. Longevity is a weak proxy for performance.`;
+}
+
 export function generateCreativeBrief(profile, rawContext = {}, options = {}) {
-  const offer = (rawContext.offer || DEFAULT_CONTEXT.offer).trim();
-  const audience = (rawContext.audience || DEFAULT_CONTEXT.audience).trim();
-  const proof = (rawContext.proof || DEFAULT_CONTEXT.proof).trim();
+  const { offer, audience, proof } = cleanContext(rawContext);
   const dateStr = options.generatedAt || new Date().toISOString().slice(0, 10);
   const variants = options.variants || generateAdVariants(profile, rawContext, 0);
 
   const lines = [];
-  lines.push(`# PPC Creative Brief: ${offer}`);
+  lines.push(`# PPC Creative Brief: ${mdInline(offer)}`);
   lines.push("");
   lines.push(`- **Generated:** ${dateStr}`);
-  lines.push(`- **Target audience:** ${audience}`);
-  lines.push(`- **Core proof point:** ${proof}`);
-  lines.push(`- **Swipes calibrated:** ${profile.swipedCount} of ${profile.totalAds} public library ads (${profile.likedCount} approved, ${profile.passedCount} passed)`);
-  lines.push(
-    `- **Longevity calibration:** Approved ads average ${profile.avgLikedDays ?? "N/A"} days live vs. passed ads at ${profile.avgPassedDays ?? "N/A"} days (correlation r = ${profile.longevityCorrelation ?? "N/A"}, ${profile.alignmentLabel})`
-  );
+  lines.push(`- **Target audience:** ${mdInline(audience)}`);
+  lines.push(`- **Core proof point:** ${mdInline(proof)}`);
+  lines.push(`- **Swipes calibrated:** ${profile.swipedCount} of ${profile.totalAds} library ads (${profile.likedCount} approved, ${profile.passedCount} passed)`);
+  lines.push(`- **Longevity calibration:** ${describeLongevity(profile)}`);
+  lines.push(`- **Caveat:** ${longevityCaveat(profile)}`);
   lines.push("");
   lines.push("## Approved patterns to keep");
   lines.push("");
   if (profile.topTraits.length) {
     for (const t of profile.topTraits) {
-      lines.push(`- **${t.label}** (${t.axis}): taste score +${t.tasteScore}, market average ${t.avgMarketDays} days live`);
+      lines.push(`- **${mdInline(t.label)}** (${t.axis}): taste score +${t.tasteScore} over ${t.seen} swipes, library average ${t.avgMarketDays} days live`);
     }
   } else {
-    lines.push("- Swipe more ads to lock top approved traits.");
+    lines.push(`- Swipe more ads: a trait needs ${MIN_TRAIT_OBSERVATIONS}+ swipes and a positive score.`);
   }
   lines.push("");
   lines.push("## Guardrails to avoid");
   lines.push("");
   if (profile.avoidTraits.length) {
     for (const t of profile.avoidTraits) {
-      lines.push(`- **${t.label}** (${t.axis}): taste score ${t.tasteScore}, market average ${t.avgMarketDays} days live`);
+      lines.push(`- **${mdInline(t.label)}** (${t.axis}): taste score ${t.tasteScore} over ${t.seen} swipes, library average ${t.avgMarketDays} days live`);
     }
   } else {
     lines.push("- No rejected traits recorded yet.");
@@ -459,7 +667,7 @@ export function generateCreativeBrief(profile, rawContext = {}, options = {}) {
     lines.push("## Market longevity tension checks");
     lines.push("");
     for (const b of profile.blindSpots) {
-      lines.push(`- ${b}`);
+      lines.push(`- ${mdInline(b)}`);
     }
   }
 
@@ -470,18 +678,23 @@ export function generateCreativeBrief(profile, rawContext = {}, options = {}) {
   lines.push("| --- | ---: | ---: | ---: |");
   for (const h of profile.hooks) {
     const sign = h.tasteScore > 0 ? "+" : "";
-    lines.push(`| ${h.label} | ${sign}${h.tasteScore} | ${h.likes} / ${h.passes} | ${h.avgMarketDays}d |`);
+    lines.push(`| ${mdTableCell(h.label)} | ${sign}${h.tasteScore} | ${h.likes} / ${h.passes} | ${h.avgMarketDays}d |`);
   }
 
   lines.push("");
   lines.push("## Constrained ad copy variants");
   lines.push("");
+  if (!variants.length) {
+    lines.push("- Approve at least one ad to generate variants.");
+    lines.push("");
+  }
   for (const v of variants) {
-    lines.push(`### Variant ${v.variantNumber}: ${v.hookLabel} (${v.formatLabel})`);
-    lines.push(`- **Headline:** ${v.headline}`);
-    lines.push(`- **Primary text:** ${v.primaryText}`);
-    lines.push(`- **CTA:** ${v.cta}`);
-    lines.push(`- **Constraint note:** ${v.rationale}`);
+    lines.push(`### Variant ${v.variantNumber}: ${mdInline(v.hookLabel)} (${mdInline(v.formatLabel)})`);
+    lines.push(`- **Headline:** ${mdInline(v.headline)}`);
+    lines.push(`- **Primary text:** ${mdInline(v.primaryText)}`);
+    lines.push(`- **CTA:** ${mdInline(v.cta)}`);
+    lines.push(`- **Constraint note:** ${mdInline(v.rationale)}`);
+    for (const w of v.warnings || []) lines.push(`- **Warning:** ${mdInline(w)}`);
     lines.push("");
   }
 

@@ -12,7 +12,7 @@
     "daysActive": 118,
     "active": true,
     "startedAt": "2026-08-10",
-    "libraryUrl": "https://www.facebook.com/ads/library/?id=900101"
+    "libraryUrl": null
   },
   {
     "id": "li-gtm-02",
@@ -27,7 +27,7 @@
     "daysActive": 104,
     "active": true,
     "startedAt": "2026-08-24",
-    "libraryUrl": "https://www.linkedin.com/ad-library/detail/900102"
+    "libraryUrl": null
   },
   {
     "id": "meta-mkt-03",
@@ -42,7 +42,7 @@
     "daysActive": 11,
     "active": false,
     "startedAt": "2026-11-25",
-    "libraryUrl": "https://www.facebook.com/ads/library/?id=900103"
+    "libraryUrl": null
   },
   {
     "id": "ggl-sales-04",
@@ -57,7 +57,7 @@
     "daysActive": 92,
     "active": true,
     "startedAt": "2026-09-05",
-    "libraryUrl": "https://adstransparency.google.com/advertiser/AR0004"
+    "libraryUrl": null
   },
   {
     "id": "li-events-05",
@@ -72,7 +72,7 @@
     "daysActive": 87,
     "active": true,
     "startedAt": "2026-09-10",
-    "libraryUrl": "https://www.linkedin.com/ad-library/detail/900105"
+    "libraryUrl": null
   },
   {
     "id": "meta-mkt-06",
@@ -87,7 +87,7 @@
     "daysActive": 9,
     "active": false,
     "startedAt": "2026-11-27",
-    "libraryUrl": "https://www.facebook.com/ads/library/?id=900106"
+    "libraryUrl": null
   },
   {
     "id": "li-gtm-07",
@@ -102,7 +102,7 @@
     "daysActive": 96,
     "active": true,
     "startedAt": "2026-09-01",
-    "libraryUrl": "https://www.linkedin.com/ad-library/detail/900107"
+    "libraryUrl": null
   },
   {
     "id": "ggl-mkt-08",
@@ -117,7 +117,7 @@
     "daysActive": 81,
     "active": true,
     "startedAt": "2026-09-16",
-    "libraryUrl": "https://adstransparency.google.com/advertiser/AR0008"
+    "libraryUrl": null
   },
   {
     "id": "meta-ops-09",
@@ -132,7 +132,7 @@
     "daysActive": 74,
     "active": true,
     "startedAt": "2026-09-23",
-    "libraryUrl": "https://www.facebook.com/ads/library/?id=900109"
+    "libraryUrl": null
   },
   {
     "id": "li-sales-10",
@@ -147,7 +147,7 @@
     "daysActive": 14,
     "active": false,
     "startedAt": "2026-11-22",
-    "libraryUrl": "https://www.linkedin.com/ad-library/detail/900110"
+    "libraryUrl": null
   },
   {
     "id": "li-mkt-11",
@@ -162,7 +162,7 @@
     "daysActive": 79,
     "active": true,
     "startedAt": "2026-09-18",
-    "libraryUrl": "https://www.linkedin.com/ad-library/detail/900111"
+    "libraryUrl": null
   },
   {
     "id": "meta-events-12",
@@ -177,7 +177,7 @@
     "daysActive": 52,
     "active": true,
     "startedAt": "2026-10-15",
-    "libraryUrl": "https://www.facebook.com/ads/library/?id=900112"
+    "libraryUrl": null
   },
   {
     "id": "ggl-gtm-13",
@@ -192,7 +192,7 @@
     "daysActive": 69,
     "active": true,
     "startedAt": "2026-09-28",
-    "libraryUrl": "https://adstransparency.google.com/advertiser/AR0013"
+    "libraryUrl": null
   },
   {
     "id": "meta-sales-14",
@@ -207,6 +207,6 @@
     "daysActive": 16,
     "active": false,
     "startedAt": "2026-11-20",
-    "libraryUrl": "https://www.facebook.com/ads/library/?id=900114"
+    "libraryUrl": null
   }
 ]

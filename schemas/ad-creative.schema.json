@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/ad-creative.schema.json",
+  "title": "Public PPC Ad Creative Snapshot",
+  "type": "object",
+  "required": [
+    "id",
+    "advertiser",
+    "platform",
+    "sector",
+    "headline",
+    "primaryText",
+    "cta",
+    "format",
+    "hookType",
+    "daysActive",
+    "active",
+    "startedAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "advertiser": { "type": "string", "minLength": 1 },
+    "platform": { "type": "string", "enum": ["meta", "google", "linkedin"] },
+    "sector": { "type": "string", "minLength": 1 },
+    "headline": { "type": "string", "minLength": 2 },
+    "primaryText": { "type": "string", "minLength": 5 },
+    "cta": { "type": "string", "minLength": 1 },
+    "format": { "type": "string", "enum": ["image", "video", "carousel", "text"] },
+    "hookType": {
+      "type": "string",
+      "enum": ["pain-point", "social-proof", "contrarian", "data-stat", "offer", "curiosity"]
+    },
+    "daysActive": { "type": "integer", "minimum": 0 },
+    "active": { "type": "boolean" },
+    "startedAt": { "type": "string", "format": "date" },
+    "libraryUrl": { "type": ["string", "null"], "format": "uri" }
+  }
+}

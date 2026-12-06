@@ -14,6 +14,10 @@ Swipe through public Meta, LinkedIn, and Google ad library snapshots carrying re
 # Run unit, schema, CSV import, and 500-ad perf tests
 npm test
 
-# Serve locally on http://127.0.0.1:4173
+# Serve locally on http://127.0.0.1:4173 (zero-dependency node:http server)
 npm run serve
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

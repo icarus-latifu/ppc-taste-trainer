@@ -55,6 +55,19 @@ m-1,Foundry,LinkedIn Ads,Routing checklist for RevOps,We audited 38 pipelines.,D
   assert.equal(ads[0].active, true);
 });
 
+test("a specific Headline column wins over a generic Ad Name column regardless of order", () => {
+  const csv = `Ad Name,Advertiser,Platform,Headline,Body,CTA,Format,Days Active,Status,Start Date
+internal-label-7,Acme,meta,Cut churn; keep revenue,We measured 40 teams.,Download report,image,80,active,2026-08-01
+,Acme,meta,,Fallback body,Download report,image,30,active,2026-08-01`;
+  const { ads, rejected } = run(csv);
+  assert.equal(ads[0].headline, "Cut churn; keep revenue");
+  // When the preferred column is blank, the next alias still fills the field.
+  assert.equal(rejected.length, 1);
+  const csv2 = `Ad Name,Advertiser,Platform,Headline,Body,CTA,Format,Days Active,Status,Start Date
+Only the ad name,Acme,meta,,Body text,Download report,image,30,active,2026-08-01`;
+  assert.equal(run(csv2).ads[0].headline, "Only the ad name");
+});
+
 test("sniffs semicolon and tab delimiters", () => {
   const semi = `Headline;Platform;Format;Days Active;Active;Start Date
 Semi ad headline;google;text;12;no;2026-11-01`;

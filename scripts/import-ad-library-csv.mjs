@@ -31,8 +31,14 @@ const HEADER_ALIASES = {
 };
 
 const ALIAS_LOOKUP = new Map();
+// Lower rank = more specific alias. When several columns map to one field,
+// the best-ranked non-empty column wins (e.g. "Headline" beats "Ad name").
+const ALIAS_RANK = new Map();
 for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
-  for (const alias of aliases) ALIAS_LOOKUP.set(alias, field);
+  aliases.forEach((alias, rank) => {
+    ALIAS_LOOKUP.set(alias, field);
+    ALIAS_RANK.set(alias, rank);
+  });
 }
 
 const PLATFORM_ALIASES = {
@@ -275,6 +281,11 @@ export function importAdCsvText(csvText, options = {}) {
   if (!header.length) throw new Error("CSV is empty");
 
   const columnFields = header.map((h) => ALIAS_LOOKUP.get(normalizeKey(h)) || null);
+  // Column indexes in priority order: best alias rank first, then left to right.
+  const columnOrder = header
+    .map((h, i) => ({ i, rank: ALIAS_RANK.get(normalizeKey(h)) ?? Infinity }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map((c) => c.i);
   const ignoredColumns = header.filter((h, i) => h && !columnFields[i]);
   if (!columnFields.includes("headline")) {
     throw new Error(
@@ -289,9 +300,10 @@ export function importAdCsvText(csvText, options = {}) {
 
   records.forEach((record, idx) => {
     const row = {};
-    columnFields.forEach((field, i) => {
-      if (field && !(field in row && row[field])) row[field] = record.cells[i] ?? "";
-    });
+    for (const i of columnOrder) {
+      const field = columnFields[i];
+      if (field && !(field in row && String(row[field]).trim())) row[field] = record.cells[i] ?? "";
+    }
     if (record.cells.length > header.length && record.cells.slice(header.length).some((c) => c.trim())) {
       warnings.push(`Line ${record.line}: ${record.cells.length - header.length} extra cell(s) ignored`);
     }

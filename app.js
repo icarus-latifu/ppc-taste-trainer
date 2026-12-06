@@ -475,7 +475,7 @@ async function handleCsvImport(event) {
   if (!file) return;
   try {
     const text = await file.text();
-    const imported = importAdCsvText(text);
+    const imported = importAdCsvText(text).ads;
     if (!imported.length) {
       showToast("CSV contained no valid ad rows.", true);
       return;

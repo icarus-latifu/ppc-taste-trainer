@@ -7,17 +7,33 @@ function matchesType(value, expected) {
   return typeof value === expected;
 }
 
+/** True only for a real calendar date in YYYY-MM-DD form (rejects 2026-13-45, 2026-02-30). */
+export function isValidIsoDate(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
+}
+
+/** Only absolute http(s) URLs are allowed; rejects javascript:, data:, file: and relative URLs. */
+export function isSafeHttpUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function validateFormat(value, format, path, errors) {
   if (typeof value !== "string") return;
-  if (format === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    errors.push(`${path}: expected YYYY-MM-DD date, got "${value}"`);
+  if (format === "date" && !isValidIsoDate(value)) {
+    errors.push(`${path}: expected a real YYYY-MM-DD date, got "${value}"`);
   }
-  if (format === "uri") {
-    try {
-      new URL(value);
-    } catch {
-      errors.push(`${path}: expected valid URI, got "${value}"`);
-    }
+  if (format === "uri" && !isSafeHttpUrl(value)) {
+    errors.push(`${path}: expected an http(s) URL, got "${value}"`);
   }
 }
 

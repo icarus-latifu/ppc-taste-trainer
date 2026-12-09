@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PPC Taste Trainer and Ad Builder</title>
+    <title>PPC Taste Trainer &amp; Ad Builder</title>
     <meta
       name="description"
       content="Swipe PPC ad creatives, answer one targeted follow-up per swipe, compare your picks with how long each ad ran (a weak proxy for performance), and build constrained ad briefs."
@@ -12,189 +12,200 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main class="page trainer-page">
-      <nav class="back-nav" aria-label="Breadcrumb">
-        <a class="back-link" href="https://github.com/icarus-latifu/ppc-taste-trainer" target="_blank" rel="noopener noreferrer">GitHub repository &nearr;</a>
-        <span class="dataset-pill" id="dataset-pill">Loading ad library...</span>
-      </nav>
-
-      <header class="trainer-header">
-        <div class="trainer-header-copy">
-          <p class="eyebrow">Creative Taste Calibration</p>
-          <h1>PPC Taste Trainer &amp; Ad Builder</h1>
-          <p class="thesis">
-            Judge Meta, LinkedIn, and Google ad copy blind, see how long each ad ran, and generate creative briefs constrained by your real taste.
-          </p>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Brief constraints and taste profile">
+        <div class="sb-top">
+          <div class="sb-brand-row">
+            <span class="brand-mark" aria-hidden="true">PT</span>
+            <div>
+              <h1 class="sb-title">PPC Taste Trainer</h1>
+              <a
+                class="sb-repo-link"
+                href="https://github.com/icarus-latifu/ppc-taste-trainer"
+                target="_blank"
+                rel="noopener noreferrer"
+              >GitHub repository &nearr;</a>
+            </div>
+          </div>
+          <span class="sb-counter-pill" id="kpi-swiped">0 / 14</span>
         </div>
 
-        <div class="header-actions">
-          <label class="btn" for="csv-import-input">Import Library CSV</label>
+        <div class="sb-scroll">
+          <section class="sb-section" aria-label="Brief constraints">
+            <div class="sb-section-head">
+              <h2 class="sb-label">Brief constraints</h2>
+              <button class="btn-inline" id="regenerate-btn" type="button">Regenerate</button>
+            </div>
+            <div class="sb-fields">
+              <div class="field">
+                <label for="offer-input">Offer or service</label>
+                <input
+                  id="offer-input"
+                  type="text"
+                  value="B2B GTM & AI Workflow Advisory"
+                  placeholder="e.g. B2B GTM & AI Workflow Advisory"
+                />
+              </div>
+              <div class="field">
+                <label for="audience-input">Target audience</label>
+                <input
+                  id="audience-input"
+                  type="text"
+                  value="UK Sales and Marketing leaders"
+                  placeholder="e.g. UK Sales and Marketing leaders"
+                />
+              </div>
+              <div class="field">
+                <label for="proof-input">Verified proof point</label>
+                <input
+                  id="proof-input"
+                  type="text"
+                  value="cut campaign setup time by 42% across 14 teams"
+                  placeholder="e.g. cut campaign setup time by 42%"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section class="sb-section" aria-label="Taste versus longevity profile">
+            <div class="sb-section-head">
+              <h2 class="sb-label">Taste vs. longevity</h2>
+              <span class="sb-meta" id="alignment-meta">Calibrating</span>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi-tile">
+                <div class="kpi-label">Alignment</div>
+                <div class="kpi-value" id="kpi-corr">--</div>
+                <div class="kpi-sub" id="kpi-alignment-label">Needs 8+ swipes</div>
+              </div>
+              <div class="kpi-tile">
+                <div class="kpi-label">Split</div>
+                <div class="kpi-value kpi-value-sm" id="kpi-split">0 approved, 0 passed</div>
+                <div class="kpi-sub" id="kpi-running">-- still running</div>
+              </div>
+              <div class="kpi-tile">
+                <div class="kpi-label">Approved avg</div>
+                <div class="kpi-value" id="kpi-liked-days">--</div>
+                <div class="kpi-sub" id="kpi-market-days">Library avg --</div>
+              </div>
+              <div class="kpi-tile">
+                <div class="kpi-label">Passed avg</div>
+                <div class="kpi-value" id="kpi-passed-days">--</div>
+                <div class="kpi-sub">Days live</div>
+              </div>
+            </div>
+
+            <div class="chart-legend" aria-hidden="true">
+              <span class="legend-item"><span class="swatch swatch-like"></span>Approved</span>
+              <span class="legend-item"><span class="swatch swatch-pass"></span>Passed</span>
+              <span class="legend-item"><span class="swatch swatch-market"></span>Library avg</span>
+            </div>
+
+            <div class="hook-chart" id="hook-chart"></div>
+
+            <div class="traits-grid">
+              <div class="traits-col">
+                <h3>Approved patterns</h3>
+                <ul class="trait-list" id="top-traits-list"></ul>
+              </div>
+              <div class="traits-col">
+                <h3>Guardrails to avoid</h3>
+                <ul class="trait-list" id="avoid-traits-list"></ul>
+              </div>
+            </div>
+
+            <div class="blindspot-box" id="blindspot-box" hidden>
+              <h3>Longevity tension checks</h3>
+              <ul id="blindspot-list"></ul>
+            </div>
+
+            <p class="longevity-caveat" id="longevity-caveat">
+              Ads still running have not finished their run. Longevity is a weak proxy for performance.
+            </p>
+          </section>
+        </div>
+
+        <div class="sb-footer">
+          <button class="btn btn-primary btn-block" id="export-brief-btn" type="button">
+            Export Brief (.md)
+          </button>
+          <label class="btn btn-block" for="csv-import-input">Import Library CSV</label>
           <input
             class="sr-only-input"
             id="csv-import-input"
             type="file"
             accept=".csv,text/csv"
           />
-          <button class="btn btn-primary" id="export-brief-btn" type="button">
-            Export Brief (.md)
-          </button>
-          <button class="btn btn-subtle" id="reset-session-btn" type="button">
-            Reset session
-          </button>
+          <div class="sb-footer-meta">
+            <button class="btn-link" id="reset-session-btn" type="button">Reset session</button>
+            <span>Local-only storage</span>
+          </div>
         </div>
-      </header>
+      </aside>
 
-      <div class="status-toast" id="status-toast" role="status" aria-live="polite" hidden></div>
-
-      <section class="workspace-grid" aria-label="Swipe calibration and taste profile">
-        <div class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title">Ad Swipe Deck</h2>
+      <main class="canvas" aria-label="Blind creative review and generated ad variants">
+        <header class="canvas-topbar">
+          <div class="canvas-topbar-left">
+            <span class="canvas-heading">Blind Creative Review</span>
+            <span class="dataset-pill" id="dataset-pill">Loading ad library...</span>
+          </div>
+          <div class="canvas-progress">
             <span class="panel-meta" id="deck-counter">Card 1 of 14</span>
+            <div class="deck-progress" aria-hidden="true">
+              <div class="deck-progress-fill" id="deck-progress-fill" style="width: 0%"></div>
+            </div>
           </div>
+        </header>
 
-          <div class="deck-progress" aria-hidden="true">
-            <div class="deck-progress-fill" id="deck-progress-fill" style="width: 0%"></div>
-          </div>
+        <div class="status-toast" id="status-toast" role="status" aria-live="polite" hidden></div>
 
+        <section class="stage-wrap" aria-label="Ad swipe deck">
           <div id="ad-stage"></div>
-
-          <div class="swipe-controls" id="swipe-controls">
-            <button class="btn btn-pass" id="pass-btn" type="button">
-              Pass <span class="kbd-hint">&larr;</span>
-            </button>
-            <button class="btn btn-subtle btn-undo" id="undo-btn" type="button" disabled>
-              Undo <span class="kbd-hint">Z</span>
-            </button>
-            <button class="btn btn-approve" id="approve-btn" type="button">
-              Approve <span class="kbd-hint">&rarr;</span>
-            </button>
-          </div>
 
           <div class="followup-box" id="followup-box" aria-live="polite">
             <p class="followup-label">Adaptive follow-up</p>
             <p class="followup-context" id="followup-context" hidden></p>
             <p class="followup-prompt" id="followup-prompt">
-              Swipe Pass or Approve on the first ad to unlock a one-click calibration question.
+              Swipe Pass or Approve on the first ad to reveal how long it ran and lock one calibration reason.
             </p>
             <div class="followup-options" id="followup-options"></div>
           </div>
-        </div>
+        </section>
 
-        <aside class="panel" aria-label="Taste versus longevity profile">
-          <div class="panel-head">
-            <h2 class="panel-title">Taste vs. Market Longevity</h2>
-            <span class="panel-meta" id="alignment-meta">Calibrating</span>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-tile">
-              <div class="kpi-label">Swiped</div>
-              <div class="kpi-value" id="kpi-swiped">0 / 14</div>
-              <div class="kpi-sub" id="kpi-split">0 approved, 0 passed</div>
+        <section class="variants-section" aria-label="Generated ad copy variants">
+          <div class="variants-head">
+            <div>
+              <h2 class="variants-title">Generated Ad Variants</h2>
+              <div class="constraint-bar" id="constraint-bar">
+                Approve at least one ad to generate variants.
+              </div>
             </div>
-            <div class="kpi-tile">
-              <div class="kpi-label">Longevity alignment</div>
-              <div class="kpi-value" id="kpi-corr">--</div>
-              <div class="kpi-sub" id="kpi-alignment-label">Needs 8+ swipes with 3+ approvals and 3+ passes</div>
-            </div>
-            <div class="kpi-tile">
-              <div class="kpi-label">Approved avg run</div>
-              <div class="kpi-value" id="kpi-liked-days">--</div>
-              <div class="kpi-sub" id="kpi-market-days">Library avg --</div>
-            </div>
-            <div class="kpi-tile">
-              <div class="kpi-label">Passed avg run</div>
-              <div class="kpi-value" id="kpi-passed-days">--</div>
-              <div class="kpi-sub" id="kpi-running">-- still running</div>
-            </div>
-          </div>
-
-          <p class="longevity-caveat" id="longevity-caveat">
-            Ads still running have not finished their run. Longevity is a weak proxy for performance.
-          </p>
-
-          <div class="chart-legend" aria-hidden="true">
-            <span class="legend-item"><span class="swatch swatch-like"></span>Approved taste</span>
-            <span class="legend-item"><span class="swatch swatch-pass"></span>Rejected taste</span>
-            <span class="legend-item"><span class="swatch swatch-market"></span>Library avg days live</span>
-          </div>
-
-          <div class="hook-chart" id="hook-chart"></div>
-
-          <div class="traits-grid">
-            <div class="traits-col">
-              <h3>Approved patterns</h3>
-              <ul class="trait-list" id="top-traits-list"></ul>
-            </div>
-            <div class="traits-col">
-              <h3>Guardrails to avoid</h3>
-              <ul class="trait-list" id="avoid-traits-list"></ul>
-            </div>
-          </div>
-
-          <div class="blindspot-box" id="blindspot-box" hidden>
-            <h3>Market longevity tension checks</h3>
-            <ul id="blindspot-list"></ul>
-          </div>
-        </aside>
-      </section>
-
-      <section class="panel builder-panel" aria-label="Regenerative ad copy builder">
-        <div class="panel-head">
-          <div>
-            <h2 class="panel-title">Regenerative Ad Builder</h2>
-          </div>
-          <div class="header-actions">
-            <button class="btn" id="regenerate-btn" type="button">Regenerate 3 variants</button>
-            <button class="btn btn-primary" id="export-brief-bottom-btn" type="button">
+            <button class="btn" id="export-brief-bottom-btn" type="button">
               Export Brief (.md)
             </button>
           </div>
-        </div>
+          <div class="variants-grid" id="variants-grid"></div>
+        </section>
 
-        <div class="builder-inputs">
-          <div class="field">
-            <label for="offer-input">Offer or service</label>
-            <input
-              id="offer-input"
-              type="text"
-              value="B2B GTM & AI Workflow Advisory"
-              placeholder="e.g. B2B GTM & AI Workflow Advisory"
-            />
-          </div>
-          <div class="field">
-            <label for="audience-input">Target audience</label>
-            <input
-              id="audience-input"
-              type="text"
-              value="UK Sales and Marketing leaders"
-              placeholder="e.g. UK Sales and Marketing leaders"
-            />
-          </div>
-          <div class="field">
-            <label for="proof-input">Verified proof point</label>
-            <input
-              id="proof-input"
-              type="text"
-              value="cut campaign setup time by 42% across 14 teams"
-              placeholder="e.g. cut campaign setup time by 42%"
-            />
+        <div class="floating-dock-wrap">
+          <div class="floating-bar" id="swipe-controls">
+            <span class="bar-meta">Longevity hidden until swipe &middot; Keys: &larr; / &rarr; / Z</span>
+            <div class="bar-actions">
+              <button class="bar-btn bar-undo" id="undo-btn" type="button" disabled>
+                Undo <span class="kbd-hint">Z</span>
+              </button>
+              <button class="bar-btn bar-pass" id="pass-btn" type="button">
+                Pass <span class="kbd-hint">&larr;</span>
+              </button>
+              <button class="bar-btn bar-approve" id="approve-btn" type="button">
+                Approve <span class="kbd-hint">&rarr;</span>
+              </button>
+            </div>
           </div>
         </div>
-
-        <div class="constraint-bar" id="constraint-bar">
-          Approve at least one ad to generate variants.
-        </div>
-
-        <div class="variants-grid" id="variants-grid"></div>
-      </section>
-
-      <footer class="site-footer">
-        <span>Zero external API calls required. State persists locally in browser storage.</span>
-        <a href="https://github.com/icarus-latifu/ppc-taste-trainer" target="_blank" rel="noopener noreferrer">GitHub</a>
-      </footer>
-    </main>
+      </main>
+    </div>
 
     <script type="module" src="./app.js"></script>
   </body>
